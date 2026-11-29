@@ -103,7 +103,7 @@ function WriteAccessPanel() {
     bridge === null
       ? 'Check whether writes go through the browser extension or Fala\u2019s server.'
       : bridge.available && bridge.approved
-        ? `Writes go through the extension (${bridge.transport === 'firefox' ? 'Firefox' : 'Chromium'}), from this browser.`
+        ? 'Writes go through the extension, from this browser.'
         : bridge.available
           ? 'The extension is installed but this site is not allowed in it yet. Open it and press Allow this site.'
           : 'Writes go through Fala\u2019s server. Install the browser extension to send them from this browser instead.';

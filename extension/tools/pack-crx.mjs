@@ -50,16 +50,15 @@ function walk(dir, base = dir, out = []) {
     const rel = path.relative(base, full).split(path.sep).join('/');
     const st = fs.statSync(full);
     if (st.isDirectory()) {
-      // Build inputs, and the separate Firefox build, are not part of this addon.
-      if (rel === 'tools' || rel === 'firefox') continue;
+      // The tools are build inputs, not part of the shipped addon.
+      if (rel === 'tools') continue;
       walk(full, base, out);
     } else if (st.isFile()) {
       if (rel === 'signing-key.pem' || rel === 'fala-write-bridge.crx') continue;
       // Documentation and ignore rules are for the repository, not the addon.
       if (rel === 'README.md' || rel === '.gitignore') continue;
-      // Other builds are siblings, not payload: the Firefox archive would
-      // otherwise be bundled into the Chrome addon.
-      if (rel.endsWith('.zip') || rel.endsWith('.xpi') || rel.endsWith('.crx')) continue;
+      // A packed archive is build output, never payload.
+      if (rel.endsWith('.zip') || rel.endsWith('.crx')) continue;
       out.push({ rel, full });
     }
   }

@@ -24,36 +24,22 @@ export const EXTENSION_ID = 'npkaepadgcjdgnaeekdhacfmgnhnfclm';
 const LOCAL_ORIGIN = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/;
 
 /*
- * Two browsers, two ways in.
+ * The bridge is a Chromium extension, reached the way Chromium lets a page reach
+ * one: addressed by the id pinned in manifest.json, answered through a callback.
  *
- * Chrome lets a page call the extension directly, addressed by the id pinned in
- * manifest.json. Firefox does not implement that for web pages at all, so the
- * Firefox build injects a content script that relays window.postMessage to its
- * background page. The page cannot tell those apart, so both hide behind
- * sendToExtension.
+ * There is no Firefox path. Firefox does not implement externally_connectable
+ * for web pages at all (bug 1319168), so reaching it needed a content script
+ * relaying postMessage, a second background page and a second archive. That
+ * build could not match the request headers either, because Firefox supports
+ * declarativeNetRequest for blocking but not modifyHeaders, so it was removed
+ * rather than shipped as a permanently weaker version.
  */
-const RELAY_MARK = 'fala-bridge';
 
-function chromeBridge() {
+function canReachExtension() {
   return typeof chrome !== 'undefined' && !!chrome?.runtime?.sendMessage;
 }
 
-/*
- * The Firefox content script marks the document, so the page knows the relay is
- * present without waiting for a round trip. The attribute lives in the shared
- * DOM, which is what makes it visible across the isolated world boundary.
- */
-function firefoxRelay() {
-  if (typeof document === 'undefined' || !document.documentElement) return false;
-  return document.documentElement.getAttribute('data-fala-bridge') === '1';
-}
-
-function canReachExtension() {
-  return chromeBridge() || firefoxRelay();
-}
-
-/* Chrome: addressed by extension id, answered through a callback. */
-function sendViaChrome(message, timeoutMs) {
+function sendToExtension(message, timeoutMs = 15_000) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (value) => {
@@ -82,57 +68,6 @@ function sendViaChrome(message, timeoutMs) {
   });
 }
 
-let relaySeq = 0;
-
-/*
- * Firefox: posted into the page, answered by the content script. Each request
- * carries an id so a late reply to an earlier click cannot settle a later one,
- * and the listener is removed as soon as the answer arrives.
- */
-function sendViaRelay(message, timeoutMs) {
-  return new Promise((resolve) => {
-    const id = `fala-${Date.now()}-${++relaySeq}`;
-    let settled = false;
-
-    const done = (value) => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener('message', onMessage);
-      clearTimeout(timer);
-      resolve(value);
-    };
-
-    const onMessage = (event) => {
-      if (event.source !== window) return;
-      const data = event.data;
-      if (!data || typeof data !== 'object' || data.target !== RELAY_MARK) return;
-      if (data.id !== id) return;
-      /*
-       * A window posting to itself receives its own message, so the request we
-       * just sent comes back here first, carrying the same target and id but no
-       * reply. Only an object with a reply field is the content script's answer.
-       */
-      if (!('reply' in data)) return;
-      done(data.reply || { ok: false, code: 'empty' });
-    };
-
-    const timer = setTimeout(() => done({ ok: false, code: 'timeout' }), timeoutMs);
-    window.addEventListener('message', onMessage);
-
-    try {
-      window.postMessage({ target: RELAY_MARK, id, ...message }, location.origin);
-    } catch (err) {
-      done({ ok: false, code: 'unreachable', error: String(err?.message || err) });
-    }
-  });
-}
-
-function sendToExtension(message, timeoutMs = 15_000) {
-  if (chromeBridge()) return sendViaChrome(message, timeoutMs);
-  if (firefoxRelay()) return sendViaRelay(message, timeoutMs);
-  return Promise.resolve({ ok: false, code: 'no-extension-api' });
-}
-
 let bridgeStatus = null;
 
 /*
@@ -154,9 +89,9 @@ export async function detectBridge() {
   if (bridgeStatus) return bridgeStatus;
   if (!canReachExtension()) {
     /*
-     * Not cached either. The Firefox marker is set by a content script that may
-     * land a moment after the app starts, and the check is a typeof and a DOM
-     * attribute read, so repeating it costs nothing.
+     * Not cached either. This is a typeof and a property read, so repeating it
+     * costs nothing, and an extension that becomes reachable later in the tab's
+     * life is picked up on the next click rather than after a reload.
      */
     return { available: false, reason: 'no-extension-api' };
   }
@@ -167,7 +102,7 @@ export async function detectBridge() {
         approved: !!res.approved,
         version: res.version || null,
         id: res.id || null,
-        transport: chromeBridge() ? 'chrome' : 'firefox',
+        transport: 'chrome',
       }
     : { available: false, reason: res?.code || 'no-response' };
   if (status.available && status.approved) bridgeStatus = status;
