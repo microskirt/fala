@@ -406,8 +406,19 @@ export function SectionScroller({ title, subtitle, children, action }) {
             <ChevronLeft size={16} />
           </button>
         ) : null}
+        {/*
+         * The column is a fixed 160px rather than `minmax(160px, 1fr)`.
+         *
+         * `1fr` shares any leftover width between the columns, and a row with
+         * only one or two cards has a lot of it: those cards grew to fill the
+         * width while a full row stayed at 160px, so the same cover was two
+         * different sizes depending on how many a section happened to return.
+         * A constant keeps every section identical, and `grid-flow-col` still
+         * fills from the left, so a lone card sits at the left edge with empty
+         * space beside it rather than stretched across the page.
+         */}
         <div
-          className="no-scrollbar grid auto-cols-[minmax(160px,1fr)] grid-flow-col gap-4 overflow-x-auto scroll-smooth pb-1"
+          className="no-scrollbar grid auto-cols-[160px] grid-flow-col gap-4 overflow-x-auto scroll-smooth pb-1"
           ref={ref}
           onScroll={update}
         >
