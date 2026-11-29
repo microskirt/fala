@@ -5,7 +5,7 @@
   "description": "Lets the Fala web app like, repost, follow and comment on SoundCloud, which the browser cannot do directly because api-v2 only allows soundcloud.com origins.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "fala-write-bridge@fala.zeta.moe",
+      "id": "bridge@fala",
       "strict_min_version": "121.0"
     }
   },
