@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fala Write Bridge</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #101014;
+        --card: #1a1a21;
+        --line: #2a2a34;
+        --text: #f2f2f5;
+        --muted: #9a9aa8;
+        --accent: #f50;
+        --ok: #34d399;
+        --bad: #f87171;
+      }
+      * { box-sizing: border-box; }
+      body {
+        width: 320px;
+        margin: 0;
+        padding: 14px;
+        background: var(--bg);
+        color: var(--text);
+        font: 13px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      header { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
+      header img { width: 26px; height: 26px; border-radius: 6px; }
+      h1 { margin: 0; font-size: 14px; font-weight: 650; letter-spacing: 0.1px; }
+      .ver { margin-left: auto; color: var(--muted); font-size: 11px; }
+      .panel {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 11px;
+        margin-bottom: 10px;
+      }
+      .label {
+        color: var(--muted);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+        margin-bottom: 6px;
+      }
+      .site { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+      button {
+        font: inherit;
+        cursor: pointer;
+        border-radius: 7px;
+        border: 1px solid transparent;
+        padding: 7px 11px;
+        transition: background 0.12s ease, border-color 0.12s ease;
+      }
+      button:disabled { opacity: 0.45; cursor: default; }
+      .primary { width: 100%; background: var(--accent); color: #fff; font-weight: 600; }
+      .primary:hover:not(:disabled) { background: #ff6a1f; }
+      .row { display: flex; align-items: center; gap: 8px; }
+      .row + .row { margin-top: 7px; }
+      .origin {
+        flex: 1;
+        min-width: 0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tag { font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+      .tag.ok { color: var(--ok); border-color: rgba(52, 211, 153, 0.35); }
+      .empty { color: var(--muted); font-size: 12px; font-style: italic; }
+      .status { font-size: 12px; min-height: 17px; margin-top: 8px; }
+      .status.ok { color: var(--ok); }
+      .status.bad { color: var(--bad); }
+      .hint { color: var(--muted); font-size: 11.5px; margin: 0; }
+      .x { background: transparent; border: none; color: var(--muted); padding: 2px 6px; font-size: 15px; line-height: 1; }
+      .x:hover { color: var(--bad); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon48.png" alt="" />
+      <h1>Fala Write Bridge</h1>
+      <span class="ver" id="ver"></span>
+    </header>
+
+    <div class="panel">
+      <div class="label">Current tab</div>
+      <div class="site" id="current">Reading…</div>
+      <div class="row" style="margin-top: 9px">
+        <button class="primary" id="approve" disabled>Allow this site</button>
+      </div>
+      <div class="status" id="status"></div>
+    </div>
+
+    <div class="panel">
+      <div class="label">Approved sites</div>
+      <div id="list"></div>
+    </div>
+
+    <p class="hint">
+      SoundCloud only accepts writes from its own origin, so the page cannot send
+      them itself. This extension performs them from your browser instead, which
+      is why no captcha is needed.
+    </p>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
