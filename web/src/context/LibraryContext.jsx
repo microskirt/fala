@@ -1,5 +1,14 @@
 import { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react';
 import { api } from '../api.js';
+import {
+  setTrackLike,
+  setPlaylistLike,
+  setRepost,
+  setFollow,
+  addComment as writeComment,
+  deleteComment as writeDeleteComment,
+  setCommentLike,
+} from '../lib/writes.js';
 import { useAuth } from './AuthContext.jsx';
 import { useCaptcha } from './CaptchaContext.jsx';
 import { useToast } from './ToastContext.jsx';
@@ -136,7 +145,7 @@ export function LibraryProvider({ children }) {
       markBusy(key, true);
       setLiked((prev) => new Map(prev).set(String(track.id), next));
       try {
-        await withCaptcha(() => api.put(`/api/tracks/${track.id}/like`, { on: next }));
+        await withCaptcha(() => setTrackLike(user.id, track.id, next));
         setCounts((c) => ({ ...c, likes: Math.max(0, c.likes + (next ? 1 : -1)) }));
       } catch (err) {
         setLiked((prev) => {
@@ -171,7 +180,7 @@ export function LibraryProvider({ children }) {
       markBusy(key, true);
       setLikedPlaylists((prev) => new Map(prev).set(String(playlist.id), next));
       try {
-        await withCaptcha(() => api.put(`/api/playlists/${playlist.id}/like`, { on: next }));
+        await withCaptcha(() => setPlaylistLike(user.id, playlist.id, next));
       } catch (err) {
         setLikedPlaylists((prev) => {
           const copy = new Map(prev);
@@ -204,9 +213,7 @@ export function LibraryProvider({ children }) {
       setReposted((prev) => new Map(prev).set(String(track.id), next));
       try {
         const note = next && typeof caption === 'string' ? caption.trim() : '';
-        const result = await withCaptcha(() =>
-          api.put(`/api/tracks/${track.id}/repost`, { on: next, caption: note || undefined })
-        );
+        const result = await withCaptcha(() => setRepost(track.id, next, note || undefined));
         if (next && result?.captionSaved === false) {
           toast.error('Reposted, but the note was not saved');
         } else {
@@ -242,9 +249,7 @@ export function LibraryProvider({ children }) {
       markBusy(key, true);
       setFollowed((prev) => new Map(prev).set(String(target.id), next));
       try {
-        await withCaptcha(() =>
-          api.put(`/api/users/${encodeURIComponent(target.id)}/follow`, { on: next })
-        );
+        await withCaptcha(() => setFollow(target.id, next));
         setCounts((c) => ({ ...c, following: Math.max(0, c.following + (next ? 1 : -1)) }));
         // The following page reads this, so a fresh follow shows up without a
         // round trip and without the list looking stale.
@@ -371,12 +376,7 @@ export function LibraryProvider({ children }) {
         return null;
       }
       try {
-        const res = await withCaptcha(() =>
-          api.post(`/api/tracks/${trackId}/comments`, {
-            body,
-            timestamp_ms: timestampMs ?? null,
-          })
-        );
+        const res = await withCaptcha(() => writeComment(trackId, body, timestampMs));
         return res.comment;
       } catch (err) {
         toast.error(err.message || 'Could not post comment');
@@ -389,7 +389,7 @@ export function LibraryProvider({ children }) {
   const deleteComment = useCallback(
     async (commentId) => {
       try {
-        await withCaptcha(() => api.del(`/api/comments/${encodeURIComponent(commentId)}`));
+        await withCaptcha(() => writeDeleteComment(commentId));
         return true;
       } catch (err) {
         toast.error(err.message || 'Could not delete comment');
@@ -406,12 +406,7 @@ export function LibraryProvider({ children }) {
         return null;
       }
       try {
-        return await withCaptcha(() =>
-          api.put(
-            `/api/tracks/${trackId}/comments/${encodeURIComponent(commentId)}/like`,
-            { on: !!on }
-          )
-        );
+        return await withCaptcha(() => setCommentLike(trackId, commentId, !!on));
       } catch (err) {
         toast.error(err.message || 'Could not like that comment');
         return null;

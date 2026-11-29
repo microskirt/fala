@@ -1,0 +1,4 @@
+# The CRX signing key. Its public half is the extension id in manifest.json,
+# so anyone holding this file can sign an update as Fala. The built
+# fala-write-bridge.crx is committed; the key that produced it is not.
+signing-key.pem
