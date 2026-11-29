@@ -8,6 +8,11 @@ import {
   addComment as writeComment,
   deleteComment as writeDeleteComment,
   setCommentLike,
+  addTrackToPlaylist as writeAddTrack,
+  removeTrackFromPlaylist as writeRemoveTrack,
+  createPlaylist as writeCreatePlaylist,
+  updatePlaylist as writeUpdatePlaylist,
+  deletePlaylist as writeDeletePlaylist,
 } from '../lib/writes.js';
 import { useAuth } from './AuthContext.jsx';
 import { useCaptcha } from './CaptchaContext.jsx';
@@ -280,7 +285,7 @@ export function LibraryProvider({ children }) {
         return null;
       }
       try {
-        const pl = await withCaptcha(() => api.post('/api/playlists', payload));
+        const pl = await withCaptcha(() => writeCreatePlaylist(user.id, payload));
         setPlaylists((prev) => [pl, ...prev]);
         setCounts((c) => ({ ...c, playlists: c.playlists + 1 }));
         // SoundCloud can take the playlist but drop the cover, so say which one
@@ -302,7 +307,7 @@ export function LibraryProvider({ children }) {
   const updatePlaylist = useCallback(
     async (id, payload) => {
       try {
-        const pl = await withCaptcha(() => api.patch(`/api/playlists/${id}`, payload));
+        const pl = await withCaptcha(() => writeUpdatePlaylist(id, payload));
         setPlaylists((prev) => prev.map((p) => (String(p.id) === String(pl.id) ? pl : p)));
         // The rest of the edit can land while the cover is refused, and the
         // page reports its own success, so flag the dropped cover here.
@@ -321,7 +326,7 @@ export function LibraryProvider({ children }) {
   const deletePlaylist = useCallback(
     async (id) => {
       try {
-        await withCaptcha(() => api.del(`/api/playlists/${id}`));
+        await withCaptcha(() => writeDeletePlaylist(id));
         setPlaylists((prev) => prev.filter((p) => String(p.id) !== String(id)));
         setCounts((c) => ({ ...c, playlists: Math.max(0, c.playlists - 1) }));
         toast.success('Playlist deleted');
@@ -337,9 +342,7 @@ export function LibraryProvider({ children }) {
   const addTrackToPlaylist = useCallback(
     async (playlistId, track) => {
       try {
-        const pl = await withCaptcha(() =>
-          api.post(`/api/playlists/${playlistId}/tracks`, { track_id: track.id })
-        );
+        const pl = await withCaptcha(() => writeAddTrack(playlistId, track.id));
         setPlaylists((prev) => prev.map((p) => (String(p.id) === String(pl.id) ? pl : p)));
         toast.success(`Added to ${pl.title}`);
         return pl;
@@ -354,9 +357,7 @@ export function LibraryProvider({ children }) {
   const removeTrackFromPlaylist = useCallback(
     async (playlistId, trackId) => {
       try {
-        const pl = await withCaptcha(() =>
-          api.del(`/api/playlists/${playlistId}/tracks/${trackId}`)
-        );
+        const pl = await withCaptcha(() => writeRemoveTrack(playlistId, trackId));
         setPlaylists((prev) => prev.map((p) => (String(p.id) === String(pl.id) ? pl : p)));
         return pl;
       } catch (err) {

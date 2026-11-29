@@ -680,6 +680,14 @@ export function slimPlaylist(p) {
     display_date: p.display_date,
     release_date: p.release_date || null,
     genre: p.genre || '',
+    /*
+     * `sharing` is carried through, not dropped. Without it the edit form reads
+     * an undefined privacy and defaults to public, so saving an unrelated field
+     * on a private playlist would publish it. `is_private` is derived here so a
+     * caller has one obvious field to read.
+     */
+    sharing: p.sharing || 'public',
+    is_private: (p.sharing || 'public') === 'private',
     is_album: !!p.is_album,
     set_type: p.set_type || '',
     user: slimUser(p.user),

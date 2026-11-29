@@ -295,6 +295,162 @@ mutation UnlikeTrackComment($commentUrn: String!, $trackUrn: String!) {
   })
 }`;
 
+/* ------------------------------- playlists ------------------------------- */
+
+/*
+ * Playlist edits are read-modify-write, and they used to skip the bridge
+ * entirely.
+ *
+ * That is why a like worked while adding a track to a playlist was still
+ * refused: the like took the bridge and left from the reader's browser, while
+ * every playlist edit called the server directly and met SoundCloud's bot check
+ * there. The writes below take the same road as the rest.
+ *
+ * A track change is a PUT of the whole playlist carrying the ids wanted, so the
+ * current list is read first. Reads are not what the bot check refuses, and the
+ * extension allows writes only, so the read stays on the server and just the PUT
+ * crosses the bridge.
+ */
+
+function trackIdsOf(playlist) {
+  return (Array.isArray(playlist?.tracks) ? playlist.tracks : [])
+    .map((t) => (t && t.id != null ? Number(t.id) : null))
+    .filter((id) => Number.isFinite(id));
+}
+
+function readPlaylist(playlistId) {
+  return api.get(`/api/playlists/${playlistId}`);
+}
+
+/*
+ * Only the track list goes out, never title, description or sharing.
+ *
+ * This is the shape SoundCloud's own player sends for a track change. A
+ * full-record PUT would be worse than useless here: sending back fields the
+ * reader never touched is how an add quietly rewrites something else.
+ */
+async function writePlaylistTracks(playlistId, current, ids, fallback) {
+  const body = { playlist: { tracks: ids.map((id) => ({ id })) } };
+  await viaBridge({ method: 'PUT', path: `/playlists/${playlistId}`, body }, fallback);
+
+  /*
+   * The PUT answer is a receipt: it comes back without its tracks and often
+   * without a cover, and showing that is what made a playlist read "0 tracks"
+   * after an add. Read it back so the caller gets the truth.
+   */
+  try {
+    return await readPlaylist(playlistId);
+  } catch {
+    return { ...(current || {}), id: playlistId, track_count: ids.length };
+  }
+}
+
+export async function addTrackToPlaylist(playlistId, trackId) {
+  const current = await readPlaylist(playlistId);
+  const ids = trackIdsOf(current);
+  const wanted = Number(trackId);
+  if (!Number.isFinite(wanted)) throw new BridgeError('That track cannot be added', 'path');
+  if (!ids.includes(wanted)) ids.push(wanted);
+  return writePlaylistTracks(playlistId, current, ids, () =>
+    api.post(`/api/playlists/${playlistId}/tracks`, { track_id: wanted })
+  );
+}
+
+export async function removeTrackFromPlaylist(playlistId, trackId) {
+  const current = await readPlaylist(playlistId);
+  const ids = trackIdsOf(current).filter((id) => String(id) !== String(trackId));
+  return writePlaylistTracks(playlistId, current, ids, () =>
+    api.del(`/api/playlists/${playlistId}/tracks/${trackId}`)
+  );
+}
+
+/*
+ * The full record, because an edit can change any of it. `sharing` falls back to
+ * the playlist's own value rather than to "public", so a caller that only
+ * changed the title cannot publish a private playlist by omission.
+ */
+export async function updatePlaylist(playlistId, patch) {
+  const current = await readPlaylist(playlistId);
+  const ids = trackIdsOf(current);
+  const sharing =
+    patch.is_private === undefined
+      ? current?.sharing || 'public'
+      : patch.is_private
+        ? 'private'
+        : 'public';
+
+  const body = {
+    playlist: {
+      title: patch.title ?? current.title,
+      description: patch.description ?? current.description,
+      sharing,
+      tracks: ids.map((id) => ({ id })),
+      ...(patch.artwork === undefined ? {} : { artwork_data: patch.artwork }),
+    },
+  };
+
+  const saved = await viaBridge(
+    { method: 'PUT', path: `/playlists/${playlistId}`, body },
+    () => api.patch(`/api/playlists/${playlistId}`, patch)
+  );
+
+  let fresh = null;
+  try {
+    fresh = await readPlaylist(playlistId);
+  } catch {}
+
+  const base = fresh || { ...(current || {}), ...(saved || {}) };
+  const artworkSaved =
+    patch.artwork === undefined
+      ? undefined
+      : patch.artwork === null
+        ? !base.artwork_url
+        : !!base.artwork_url;
+  return { ...base, artworkSaved };
+}
+
+export async function createPlaylist(userId, { title, description, is_private, artwork } = {}) {
+  const body = {
+    playlist: {
+      title,
+      description: description || '',
+      sharing: is_private ? 'private' : 'public',
+      tracks: [],
+      ...(artwork === undefined ? {} : { artwork_data: artwork }),
+    },
+  };
+
+  const data = await viaBridge(
+    { method: 'POST', path: `/playlists?user_id=${userId}`, body },
+    () => api.post('/api/playlists', { title, description, is_private, artwork })
+  );
+
+  /*
+   * The create answer is the raw record, not the slim shape the rest of the UI
+   * uses. Read it back through the server so a new card matches every other one.
+   */
+  const created = data?.playlist ?? data ?? null;
+  let fresh = null;
+  if (created?.id) {
+    try {
+      fresh = await readPlaylist(created.id);
+    } catch {}
+  }
+
+  const base = fresh || created || {};
+  const artworkSaved =
+    artwork === undefined || artwork === null ? null : !!base.artwork_url;
+  return { ...base, artworkSaved };
+}
+
+export async function deletePlaylist(playlistId) {
+  await viaBridge(
+    { method: 'DELETE', path: `/playlists/${playlistId}` },
+    () => api.del(`/api/playlists/${playlistId}`)
+  );
+  return { ok: true };
+}
+
 /* --------------------------------- writes -------------------------------- */
 
 export function setTrackLike(userId, trackId, on) {
