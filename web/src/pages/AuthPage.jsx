@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
   KeyRound,
@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext.jsx';
 import { useToast } from '@/context/ToastContext.jsx';
-import { beginSignIn } from '@/lib/scAuth.js';
 import { BrandMark } from '@/components/Brand.jsx';
 import { Button } from '@/components/ui/button.jsx';
 import { Input } from '@/components/ui/input.jsx';
@@ -23,32 +22,53 @@ import { Label } from '@/components/ui/label.jsx';
 
 export function AuthPage() {
   const navigate = useNavigate();
-  const { connect, isAuthed } = useAuth();
+  const { connect, signIn, isAuthed } = useAuth();
   const toast = useToast();
 
   const [token, setTokenInput] = useState('');
   const [reveal, setReveal] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
+  const [pairing, setPairing] = useState(null);
+  const cancelRef = useRef(null);
 
   useEffect(() => {
     if (isAuthed) navigate({ to: '/', replace: true });
   }, [isAuthed, navigate]);
 
+  /* Drop a pending sign-in if the page goes away. */
+  useEffect(() => () => cancelRef.current?.abort(), []);
+
   /*
-   * Leaves for SoundCloud's own sign-in page. The password and any two-factor
-   * code are typed there, so nothing secret ever passes through this app.
+   * Starts SoundCloud's own sign-in. There is no redirect: the server asks for
+   * a short code, this page shows it, and the listener approves it on
+   * SoundCloud's site. The password and any two-factor code are typed there, so
+   * nothing secret ever passes through this app.
    */
   const startSignIn = async () => {
     setError('');
-    setSigningIn(true);
+    const controller = new AbortController();
+    cancelRef.current = controller;
+
     try {
-      window.location.assign(await beginSignIn());
+      const account = await signIn({
+        signal: controller.signal,
+        onCode: ({ code, activateUrl }) => setPairing({ code, activateUrl }),
+      });
+      toast.success(`Connected as @${account.permalink}`);
+      navigate({ to: '/', replace: true });
     } catch (err) {
-      setSigningIn(false);
-      setError(err.message || 'Could not open SoundCloud sign-in');
+      if (err?.name !== 'AbortError') setError(err.message || 'Could not sign in with SoundCloud');
+    } finally {
+      cancelRef.current = null;
+      setPairing(null);
     }
+  };
+
+  const cancelSignIn = () => {
+    cancelRef.current?.abort();
+    cancelRef.current = null;
+    setPairing(null);
   };
 
   const submit = async (e) => {
@@ -132,28 +152,51 @@ export function AuthPage() {
             </div>
           ) : null}
 
-          <Button
-            type="button"
-            size="lg"
-            className="w-full"
-            disabled={signingIn}
-            onClick={startSignIn}
-          >
-            {signingIn ? (
-              <>
-                <Loader2 size={16} className="animate-spin" /> Opening SoundCloud...
-              </>
-            ) : (
-              <>
-                Sign in with SoundCloud <ArrowRight size={16} />
-              </>
-            )}
-          </Button>
+          {pairing ? (
+            <div className="rounded-xl border bg-muted/40 p-4">
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Open SoundCloud's sign-in page and approve the code below. This page finishes on
+                its own once you do.
+              </p>
 
-          <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
-            Opens SoundCloud's own sign-in page. Your password and any two-factor code are
-            entered there, never here.
-          </p>
+              <a
+                href={pairing.activateUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition hover:opacity-90"
+              >
+                Open SoundCloud sign-in <ExternalLink size={15} />
+              </a>
+
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border bg-background px-4 py-3">
+                <span className="font-mono text-2xl font-semibold tracking-[0.3em]">
+                  {pairing.code}
+                </span>
+                <span className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 size={13} className="animate-spin" /> Waiting
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={cancelSignIn}
+                className="mt-3 w-full text-center text-xs text-muted-foreground underline-offset-4 hover:underline"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <>
+              <Button type="button" size="lg" className="w-full" onClick={startSignIn}>
+                Sign in with SoundCloud <ArrowRight size={16} />
+              </Button>
+
+              <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
+                You approve the sign-in on SoundCloud's own page. Your password and any two-factor
+                code are entered there, never here.
+              </p>
+            </>
+          )}
 
           <details className="mt-6 rounded-lg border bg-muted/30 px-3.5 py-3">
             <summary className="cursor-pointer list-none text-xs font-medium text-muted-foreground">

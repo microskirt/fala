@@ -191,18 +191,29 @@ route('GET', '/api/session', async (ctx) => {
   }
 });
 
-/* ------------------------------ sign-in (PKCE) ---------------------------- */
+/* ----------------------------- sign-in (pairing) --------------------------- */
 
 /*
- * Spends the authorization code from SoundCloud's own sign-in page. The browser
- * holds the PKCE verifier and sends it here with the code; without it the code
- * is useless, so this endpoint cannot be used to redeem someone else's.
+ * Three steps of SoundCloud's own sign-in, split so the browser can drive them:
+ * ask for a code, show the listener where to approve it, then poll until a token
+ * appears. Splitting them here rather than holding one request open means a slow
+ * sign-in cannot look like a hung page.
  */
-route('POST', '/api/auth/exchange', async (ctx) => {
+route('POST', '/api/auth/pairing/start', async () => sc.startPairing());
+
+route('POST', '/api/auth/pairing/poll', async (ctx) => {
   const code = String(ctx.body.code || '').trim();
-  const redirectUri = String(ctx.body.redirectUri || '').trim();
-  const codeVerifier = String(ctx.body.codeVerifier || '').trim();
-  return sc.exchangeSignInCode({ code, redirectUri, codeVerifier });
+  const pollToken = String(ctx.body.pollToken || '').trim();
+  return sc.pollPairing({ code, pollToken });
+});
+
+/*
+ * SoundCloud's tokens last an hour. Renewal happens here so the refresh token,
+ * which is single use, is spent in one place rather than in every open tab.
+ */
+route('POST', '/api/auth/refresh', async (ctx) => {
+  const refreshToken = String(ctx.body.refreshToken || '').trim();
+  return sc.refreshSignIn(refreshToken);
 });
 
 /* -------------------------------- captcha --------------------------------- */

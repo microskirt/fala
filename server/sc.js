@@ -288,74 +288,181 @@ export async function captchaChallenge(token) {
   return { blocked: false, url: null };
 }
 
-/* ------------------------------ sign-in (PKCE) ----------------------------- */
+/* ----------------------------- sign-in (pairing) --------------------------- */
 
 /*
- * SoundCloud's own sign-in hands back an authorization code, which is spent at
- * this endpoint for an access token. The exchange is done here rather than in
- * the browser for two reasons: the response is then not subject to CORS, and
- * the token never has to travel through a redirect.
+ * SoundCloud's own sign-in, approved out of band.
  *
- * The code is worthless without the PKCE verifier, which never leaves the
- * browser that started the sign-in, so holding the code alone grants nothing.
- * A failure says only what SoundCloud said, since guessing at the cause would
- * be wrong more often than right.
+ * The obvious flow, a redirect back to us, cannot work: SoundCloud's web client
+ * only accepts its own callback address, and registering a new client needs an
+ * Artist Pro subscription. So this uses the flow SoundCloud's own API CLI uses
+ * instead. We ask for a short code, the listener approves it on SoundCloud's
+ * site, and we poll until a token appears. Nothing is redirected, so there is no
+ * callback address to reject.
+ *
+ * The password and any two-factor code are typed on SoundCloud's page. Fala
+ * never sees them and never stores them. The code is single use and expires in
+ * ten minutes.
+ *
+ * The client id is SoundCloud's own web client, because that is the one whose
+ * token is accepted by the API this app reads from. It is public, it ships in
+ * SoundCloud's front-end, and it is overridable for anyone who registers a
+ * client of their own.
  */
+const REG_API = 'https://api-reg.soundcloud.com';
 const AUTH_TOKEN_URL = 'https://secure.soundcloud.com/oauth/token';
-const AUTH_CLIENT_ID = process.env.SC_AUTH_CLIENT_ID || 'cmBYJoehwPPHLkKD9pjZXL0lIPgeYNb2';
+const PAIRING_CLIENT_ID = process.env.SC_PAIRING_CLIENT_ID || 'zQBXL76oebJv6L1OhUMMtNEmdG6Th0wF';
+const PAIRING_ACTIVATE = 'https://secure.soundcloud.com/activate';
 
-export async function exchangeSignInCode({ code, redirectUri, codeVerifier }) {
-  if (!code) throw new ScError(400, 'SoundCloud did not send a sign-in code');
-  if (!codeVerifier) throw new ScError(400, 'The sign-in started in another tab or was cleared');
-  if (!redirectUri) throw new ScError(400, 'Missing redirect uri');
+async function authFetch(label, url, options) {
+  try {
+    return await fetch(url, { ...options, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT) });
+  } catch {
+    throw new ScError(503, `SoundCloud could not be reached (${label}). Try again in a moment.`);
+  }
+}
 
-  const body = new URLSearchParams({
-    grant_type: 'authorization_code',
-    code,
-    redirect_uri: redirectUri,
-    code_verifier: codeVerifier,
-    client_id: AUTH_CLIENT_ID,
+async function readJson(res) {
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * Asks for a pairing code. The poll token is the only secret that comes back;
+ * it proves to the poll endpoint that this is the same device that asked, and
+ * it is useless until the listener approves the code on SoundCloud.
+ */
+export async function startPairing() {
+  const url = `${REG_API}/pairing/codes?client_id=${encodeURIComponent(PAIRING_CLIENT_ID)}`;
+  const res = await authFetch('pairing start', url, {
+    method: 'POST',
+    headers: {
+      'User-Agent': UA,
+      accept: 'application/json; charset=utf-8',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      device: { id: globalThis.crypto.randomUUID(), type: 'web', name: 'Fala' },
+    }),
   });
 
-  let res;
-  try {
-    res = await fetch(AUTH_TOKEN_URL, {
+  const parsed = await readJson(res);
+  if (!res.ok || !parsed?.code || !parsed?.poll_token) {
+    throw new ScError(502, 'SoundCloud did not hand out a sign-in code.', null, 'PAIRING_START_FAILED');
+  }
+
+  const interval = Number(parsed.poll_interval_seconds);
+  return {
+    code: parsed.code,
+    pollToken: parsed.poll_token,
+    intervalSeconds: Number.isFinite(interval) && interval > 0 ? interval : 3,
+    activateUrl: `${PAIRING_ACTIVATE}/${encodeURIComponent(parsed.code)}`,
+  };
+}
+
+/*
+ * Asks whether the code has been approved yet, and spends it once it has.
+ *
+ * `waiting` is the ordinary answer for the first minute or two, so it is not an
+ * error. A code that lapses is reported as such, because retrying the same code
+ * can never succeed and the listener needs to know to start again.
+ */
+export async function pollPairing({ code, pollToken }) {
+  if (!code || !pollToken) throw new ScError(400, 'Missing pairing code');
+
+  const statusUrl =
+    `${REG_API}/pairing/codes/${encodeURIComponent(code)}` +
+    `?client_id=${encodeURIComponent(PAIRING_CLIENT_ID)}` +
+    `&poll_token=${encodeURIComponent(pollToken)}`;
+
+  const res = await authFetch('pairing status', statusUrl, {
+    headers: { 'User-Agent': UA, accept: 'application/json; charset=utf-8' },
+  });
+
+  /*
+   * A 404 means the code is not known yet, and a 5xx from the gateway is
+   * transient. Both are treated as "keep waiting" rather than as a failure, so a
+   * single flaky poll does not throw away a sign-in the listener is halfway
+   * through.
+   */
+  if (res.status === 404 || res.status >= 500) return { status: 'waiting' };
+  if (!res.ok) return { status: 'waiting' };
+
+  const parsed = await readJson(res);
+  if (parsed?.status === 'expired') {
+    throw new ScError(410, 'That sign-in code expired. Start again.', null, 'PAIRING_EXPIRED');
+  }
+  if (parsed?.status !== 'activated') return { status: 'waiting' };
+
+  const signInRes = await authFetch(
+    'pairing sign-in',
+    `${REG_API}/pairing/sign-in?client_id=${encodeURIComponent(PAIRING_CLIENT_ID)}`,
+    {
       method: 'POST',
       headers: {
         'User-Agent': UA,
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        accept: 'application/json; charset=utf-8',
+        'content-type': 'application/json',
       },
-      body,
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT),
-    });
-  } catch {
-    throw new ScError(503, 'SoundCloud could not be reached. Try again in a moment.');
+      body: JSON.stringify({
+        client_id: PAIRING_CLIENT_ID,
+        pairing_code: code,
+        poll_token: pollToken,
+        scope: '',
+      }),
+    }
+  );
+
+  const signIn = await readJson(signInRes);
+  const token = signIn?.session?.access_token || signIn?.access_token || null;
+  if (!signInRes.ok || !token) {
+    throw new ScError(502, 'SoundCloud approved the sign-in but returned no token.', null, 'PAIRING_NO_TOKEN');
   }
 
-  const text = await res.text();
-  let parsed = null;
-  try {
-    parsed = text ? JSON.parse(text) : null;
-  } catch {}
+  return {
+    status: 'ready',
+    token,
+    refreshToken: signIn?.session?.refresh_token || signIn?.refresh_token || null,
+    expiresIn: signIn?.session?.expires_in || signIn?.expires_in || null,
+  };
+}
 
+/*
+ * SoundCloud hands out one-hour tokens, so a login that could not renew itself
+ * would log the listener out every hour. The refresh grant returns a new token
+ * and a new refresh token; the old one stops working, so the caller has to save
+ * the replacement.
+ */
+export async function refreshSignIn(refreshToken) {
+  if (!refreshToken) throw new ScError(400, 'Missing refresh token');
+
+  const res = await authFetch('token refresh', AUTH_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      'User-Agent': UA,
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    },
+    body: new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: PAIRING_CLIENT_ID,
+    }),
+  });
+
+  const parsed = await readJson(res);
   if (!res.ok || !parsed?.access_token) {
-    /*
-     * SoundCloud answers a bad or expired code with a bare `invalid_request`,
-     * which tells a listener nothing. The code is short lived, so the useful
-     * advice is to start again rather than to retry the same thing.
-     */
-    const reason = parsed?.error_description || parsed?.error || '';
-    const message = /invalid_grant|invalid_request|invalid_code/i.test(reason)
-      ? 'That sign-in code was not accepted. Start the sign-in again.'
-      : reason || 'SoundCloud did not accept the sign-in';
-    throw new ScError(401, message, null, 'SIGNIN_REJECTED');
+    throw new ScError(401, 'The SoundCloud session expired. Sign in again.', null, 'REFRESH_REJECTED');
   }
 
   return {
     token: parsed.access_token,
-    refreshToken: parsed.refresh_token || null,
+    refreshToken: parsed.refresh_token || refreshToken,
     expiresIn: parsed.expires_in || null,
-    scope: parsed.scope || null,
   };
 }
 

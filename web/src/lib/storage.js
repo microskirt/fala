@@ -8,6 +8,7 @@ const LEGACY_PREFIX = 'wf.';
 
 export const KEYS = {
   token: `${PREFIX}sc_token`,
+  refreshToken: `${PREFIX}sc_refresh_token`,
   theme: `${PREFIX}theme`,
   prefs: `${PREFIX}prefs`,
   volume: `${PREFIX}volume`,

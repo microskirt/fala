@@ -1,123 +1,78 @@
 import { api } from '@/api.js';
 
 /*
- * SoundCloud's own sign-in, the conventional login: a username, a password and
- * a one-time code, all typed on SoundCloud's page rather than here.
+ * SoundCloud's own sign-in, driven from this page.
  *
- * Fala never sees the password. The flow is OAuth's authorization code with
- * PKCE: this page makes a random verifier, sends only its hash to SoundCloud,
- * and SoundCloud sends the code back to `/auth/callback`. The code is useless
- * without the verifier, so a code read by anyone else cannot be spent.
+ * A redirect back to Fala cannot work: SoundCloud's web client only accepts its
+ * own callback address, and registering another client needs an Artist Pro
+ * subscription. So this uses the same out-of-band flow SoundCloud's own API CLI
+ * uses. The server asks for a short code, the listener approves it on
+ * SoundCloud's site, and the page polls until a token comes back.
  *
- * The values below are the ones SoundCloud's own web client uses. They are
- * build-time overridable, because a deployment that SoundCloud has registered
- * its own redirect URI for should not have to patch this file.
+ * The password and any two-factor code are typed on SoundCloud's page. Fala
+ * never sees them, and the only secret that crosses back is a token.
  */
 
-const CLIENT_ID =
-  import.meta.env.VITE_SC_AUTH_CLIENT_ID || 'cmBYJoehwPPHLkKD9pjZXL0lIPgeYNb2';
-const APP_ID = import.meta.env.VITE_SC_AUTH_APP_ID || '46941';
-const AUTH_UI_HOST = 'https://secure.soundcloud.com';
+/* How long to keep asking before giving up. The code itself lapses in ten. */
+const POLL_BUDGET_MS = 10 * 60 * 1000;
 
 /*
- * The verifier, nonce and redirect URI are kept for the round trip only. They
- * live in sessionStorage so a second tab cannot pick up a verifier that belongs
- * to the first, and they are cleared as soon as the code is exchanged.
+ * When an access token stops working, in milliseconds since the epoch. The token
+ * is a JWT, so its own `exp` is the truth; an unreadable one is treated as due
+ * for renewal rather than trusted.
  */
-const SESSION_KEY = 'fala.sc_signin';
-
-function base64url(bytes) {
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function randomString(length) {
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
-  // Hex keeps it in the unreserved alphabet SoundCloud expects for a verifier.
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, length);
-}
-
-async function challengeFor(verifier) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  return base64url(new Uint8Array(digest));
-}
-
-/*
- * A stable per-browser id. SoundCloud groups sign-ins by device, and a fresh
- * value on every attempt reads as a new device each time.
- */
-function deviceId() {
-  const KEY = 'fala.sc_device';
+export function tokenExpiresAt(token) {
   try {
-    const saved = localStorage.getItem(KEY);
-    if (saved) return saved;
-    const next = crypto.randomUUID();
-    localStorage.setItem(KEY, next);
-    return next;
+    const payload = String(token).split('.')[1];
+    if (!payload) return 0;
+    const padded = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const json = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
+    const exp = JSON.parse(json)?.exp;
+    return Number.isFinite(exp) ? exp * 1000 : 0;
   } catch {
-    return crypto.randomUUID();
+    return 0;
   }
 }
 
-export function defaultRedirectUri() {
-  return `${window.location.origin}/auth/callback`;
-}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /*
- * Builds the address to send the browser to. The state is base64 JSON because
- * that is the shape SoundCloud's client sends; the nonce inside it is compared
- * again after the round trip, so a callback from somewhere else is refused.
+ * Asks the server for a code, then calls `onCode` so the page can show it. The
+ * returned promise settles when the listener approves, and rejects only for a
+ * reason worth telling them about.
  */
-export async function beginSignIn() {
-  const verifier = randomString(64);
-  const challenge = await challengeFor(verifier);
-  const nonce = randomString(24);
-  const redirectUri = defaultRedirectUri();
+export async function signInWithSoundCloud({ onCode, signal } = {}) {
+  const start = await api.post('/api/auth/pairing/start');
+  if (!start?.code) throw new Error('SoundCloud did not hand out a sign-in code.');
 
-  try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ verifier, nonce, redirectUri }));
-  } catch {}
+  onCode?.({ code: start.code, activateUrl: start.activateUrl });
 
-  const params = new URLSearchParams({
-    redirect_uri: redirectUri,
-    response_type: 'code',
-    code_challenge: challenge,
-    code_challenge_method: 'S256',
-    state: btoa(JSON.stringify({ nonce, client_id: CLIENT_ID })),
-    client_id: CLIENT_ID,
-    device_id: deviceId(),
-    origin: window.location.origin,
-    app_id: APP_ID,
-    tracking: 'local',
-  });
+  const interval = Math.max(1000, Number(start.intervalSeconds || 3) * 1000);
+  const deadline = Date.now() + POLL_BUDGET_MS;
 
-  return `${AUTH_UI_HOST}/web-auth?${params.toString()}`;
-}
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new DOMException('Sign-in cancelled', 'AbortError');
+    await sleep(interval);
+    if (signal?.aborted) throw new DOMException('Sign-in cancelled', 'AbortError');
 
-export function readSignInSession() {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
+    let out;
+    try {
+      out = await api.post('/api/auth/pairing/poll', {
+        code: start.code,
+        pollToken: start.pollToken,
+      });
+    } catch (err) {
+      /*
+       * An expired code can never succeed, so it ends the attempt. Anything
+       * else is treated as a blip and the loop keeps asking; the alternative is
+       * throwing away a sign-in the listener has almost finished.
+       */
+      if (err?.status === 410 || err?.code === 'PAIRING_EXPIRED') throw err;
+      continue;
+    }
+
+    if (out?.status === 'ready' && out.token) return out;
   }
-}
 
-export function clearSignInSession() {
-  try {
-    sessionStorage.removeItem(SESSION_KEY);
-  } catch {}
-}
-
-/*
- * Spends the code. The exchange goes through our own server so the request is
- * not at the mercy of CORS, and so the token never has to be read by a third
- * party. The verifier is what proves this page started the sign-in.
- */
-export async function exchangeCode(code, redirectUri, verifier) {
-  const out = await api.post('/api/auth/exchange', { code, redirectUri, codeVerifier: verifier });
-  if (!out?.token) throw new Error('SoundCloud did not return a token');
-  return out;
+  throw new Error('That sign-in timed out. Start again.');
 }

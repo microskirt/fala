@@ -16,7 +16,32 @@ export function setToken(token) {
   writeKey(KEYS.token, token || null);
 }
 
-async function request(path, { method = 'GET', body, headers, signal } = {}) {
+/*
+ * The refresh token is what keeps a sign-in alive past SoundCloud's one-hour
+ * access token. It is stored beside the token and rotated on every use, so a
+ * copy that has already been spent is worth nothing.
+ */
+export function getRefreshToken() {
+  return readKey(KEYS.refreshToken) || '';
+}
+
+export function setRefreshToken(token) {
+  writeKey(KEYS.refreshToken, token || null);
+}
+
+/*
+ * SoundCloud tokens last an hour. A tab left open longer than that would fail
+ * every request until it was reloaded, so a rejected token is renewed once and
+ * the request is tried again. The handler is registered by the auth context,
+ * which owns the refresh token; this module stays free of that dependency.
+ */
+let renewHandler = null;
+
+export function setRenewHandler(fn) {
+  renewHandler = fn;
+}
+
+async function request(path, { method = 'GET', body, headers, signal, retried } = {}) {
   const token = getToken();
   const res = await fetch(path, {
     method,
@@ -28,6 +53,15 @@ async function request(path, { method = 'GET', body, headers, signal } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal,
   });
+
+  /*
+   * One renewal, one retry. The auth routes are excluded: a rejected refresh
+   * means the session is over, and retrying it would loop.
+   */
+  if (res.status === 401 && !retried && renewHandler && !path.startsWith('/api/auth/')) {
+    const fresh = await renewHandler().catch(() => null);
+    if (fresh) return request(path, { method, body, headers, signal, retried: true });
+  }
 
   const text = await res.text();
   let data = null;

@@ -1,7 +1,6 @@
 import { createRootRoute, createRoute, createRouter, Outlet } from '@tanstack/react-router';
 import { AppShell } from './components/layout/AppShell.jsx';
 import { AuthPage } from './pages/AuthPage.jsx';
-import { AuthCallbackPage } from './pages/AuthCallbackPage.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { SearchPage } from './pages/SearchPage.jsx';
 import { TrackPage } from './pages/TrackPage.jsx';
@@ -237,19 +236,8 @@ const loginRoute = createRoute({
   component: AuthPage,
 });
 
-/*
- * SoundCloud's own sign-in sends the browser here with the code. It sits
- * outside the shell because there is no account yet to draw a sidebar for.
- */
-const authCallbackRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/auth/callback',
-  component: AuthCallbackPage,
-});
-
 const routeTree = rootRoute.addChildren([
   loginRoute,
-  authCallbackRoute,
   shellRoute.addChildren([
     homeRoute,
     searchRoute,
