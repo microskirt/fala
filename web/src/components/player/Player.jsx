@@ -317,14 +317,14 @@ export function Player() {
         </Button>
 
         {/* 4. Elapsed, line, total */}
-        <div className="order-1 flex min-w-0 basis-full items-center gap-2 sm:order-none sm:basis-auto sm:flex-1">
+        <div className="order-1 flex min-w-0 basis-full items-center gap-2.5 sm:order-none sm:basis-auto sm:flex-1 sm:gap-3">
           <span className="w-9 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
             {formatDuration(currentTime)}
           </span>
           <div className="min-w-[60px] flex-1">
             <SeekLine value={currentTime} max={total} onSeek={seek} />
           </div>
-          <span className="w-9 shrink-0 text-xs tabular-nums text-muted-foreground">
+          <span className="w-9 shrink-0 pr-1 text-xs tabular-nums text-muted-foreground sm:mr-1 sm:pr-1.5">
             {formatDuration(total)}
           </span>
         </div>
