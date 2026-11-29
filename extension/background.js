@@ -122,12 +122,28 @@ async function handleWrite(msg, sender) {
   let res;
   let text;
   try {
+    /*
+     * `include` is what carries the reader's own `datadome` cookie.
+     *
+     * That cookie is DataDome's verdict on this browser, earned when the person
+     * solved a check on soundcloud.com. Sending it means a write inherits a
+     * session SoundCloud has already accepted, instead of arriving as a stranger
+     * from an extension origin. Without it the request looks like a bot even
+     * though the address, TLS and fingerprint are the reader's own.
+     *
+     * The cookie is not read or stored here: the browser attaches it because
+     * this extension holds the host permission, and `omit` was throwing away
+     * the one piece of evidence that the traffic is a real person.
+     *
+     * There is no `cache: 'no-store'` either. It adds `cache-control: no-cache`
+     * and `pragma: no-cache`, which a page's own XHR never sends; writes are not
+     * cached anyway, so dropping it removes two more extension-only tells.
+     */
     res = await fetch(url.toString(), {
       method,
       headers,
       body: hasBody ? JSON.stringify(msg.body) : undefined,
-      credentials: 'omit',
-      cache: 'no-store',
+      credentials: 'include',
     });
     text = await res.text();
   } catch (err) {

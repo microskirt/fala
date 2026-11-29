@@ -87,6 +87,42 @@ The Firefox relay is the only part that listens to page traffic. It requires the
 to the asking origin, so the token in a reply is never broadcast to another
 frame. The background page still does the real authorisation.
 
+## Looking like the real client
+
+Running from the user's own browser is not enough on its own. A service worker's
+`fetch` does not look like a page's XHR: measured with a stand-in server, it
+sends `Origin: chrome-extension://…`, no `Referer`, `Sec-Fetch-Site: none`, and
+no cookies. SoundCloud's own client sends `Origin: https://soundcloud.com`, a
+`Referer`, `Sec-Fetch-Site: same-site`, and its `datadome` cookie. DataDome
+scores requests on exactly those differences, so the first build was still
+challenged even though the address and TLS were the reader's own.
+
+The Chrome build corrects it two ways:
+
+- `rules.json` is a declarativeNetRequest ruleset that rewrites `Origin` and
+  `Referer`, sets the `Sec-Fetch-*` headers to what a page sends, and drops
+  `Sec-Fetch-Storage-Access`, which only an extension produces. `fetch` cannot
+  set `Referer` or `Cookie` itself; those are forbidden header names, which is
+  why this is a ruleset rather than headers passed to `fetch`.
+- The write uses `credentials: 'include'`, so the browser attaches the reader's
+  own `datadome` cookie. That cookie is DataDome's verdict on this browser,
+  earned when the person solved a check on soundcloud.com, and sending it means
+  a write inherits a session SoundCloud already accepted. `omit` was throwing
+  away the one piece of evidence that the traffic was a real person.
+
+The result, captured from a stand-in for api-v2 with a planted cookie, is that
+the request now matches the real client: `Origin: https://soundcloud.com`,
+`Referer: https://soundcloud.com/`, `Sec-Fetch-Site: same-site`, and the cookie
+attached, with no extension origin on the wire.
+
+**The Firefox build cannot do the header part.** Firefox supports
+`declarativeNetRequest` for blocking but not its `modifyHeaders` action, and a
+`webRequest` listener that rewrites `Origin`/`Referer` was measured not to take
+effect on an extension's own fetch either. Both were tested rather than assumed.
+So the Firefox build gets the cookie (which is the larger signal) but still
+sends an extension origin. It is closer than the first build and not equal to
+Chrome.
+
 ## Rebuilding
 
 The icons and both archives are generated, not checked in by hand.

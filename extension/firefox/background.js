@@ -113,12 +113,17 @@ async function handleWrite(msg, sender) {
   let res;
   let text;
   try {
+    /*
+     * `include` is what carries the reader's own `datadome` cookie, the verdict
+     * DataDome already reached about this browser when a check was solved on
+     * soundcloud.com. See the Chrome build for the full reasoning; the two are
+     * meant to stay in step.
+     */
     res = await fetch(url.toString(), {
       method,
       headers,
       body: hasBody ? JSON.stringify(msg.body) : undefined,
-      credentials: 'omit',
-      cache: 'no-store',
+      credentials: 'include',
     });
     text = await res.text();
   } catch (err) {

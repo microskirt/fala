@@ -141,29 +141,37 @@ let bridgeStatus = null;
  * reporting rather than silently falling back on every click.
  */
 export async function detectBridge() {
+  /*
+   * Only a bridge that is present and approved is cached.
+   *
+   * Caching "not approved" was a real bug. A reader who opened Fala and then
+   * clicked Allow in the extension popup kept the old answer for the life of
+   * the tab, so every write quietly took the server route and behaved exactly
+   * as it did before the extension existed. The same applied to a ping that
+   * lost a race with a cold service worker. Re-asking costs one message, and
+   * only while the answer is not already a yes.
+   */
   if (bridgeStatus) return bridgeStatus;
   if (!canReachExtension()) {
     /*
-     * Not cached. The Firefox marker is set by a content script that may land a
-     * moment after the app starts, and caching this would leave the bridge
-     * unavailable for the life of the tab. The check is a typeof and a DOM
+     * Not cached either. The Firefox marker is set by a content script that may
+     * land a moment after the app starts, and the check is a typeof and a DOM
      * attribute read, so repeating it costs nothing.
      */
     return { available: false, reason: 'no-extension-api' };
   }
   const res = await sendToExtension({ type: 'fala:ping' }, 2_000);
-  if (res?.ok) {
-    bridgeStatus = {
-      available: true,
-      approved: !!res.approved,
-      version: res.version || null,
-      id: res.id || null,
-      transport: chromeBridge() ? 'chrome' : 'firefox',
-    };
-  } else {
-    bridgeStatus = { available: false, reason: res?.code || 'no-response' };
-  }
-  return bridgeStatus;
+  const status = res?.ok
+    ? {
+        available: true,
+        approved: !!res.approved,
+        version: res.version || null,
+        id: res.id || null,
+        transport: chromeBridge() ? 'chrome' : 'firefox',
+      }
+    : { available: false, reason: res?.code || 'no-response' };
+  if (status.available && status.approved) bridgeStatus = status;
+  return status;
 }
 
 export function resetBridgeDetection() {

@@ -1,0 +1,21 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Origin", "operation": "set", "value": "https://soundcloud.com" },
+        { "header": "Referer", "operation": "set", "value": "https://soundcloud.com/" },
+        { "header": "Sec-Fetch-Site", "operation": "set", "value": "same-site" },
+        { "header": "Sec-Fetch-Mode", "operation": "set", "value": "cors" },
+        { "header": "Sec-Fetch-Dest", "operation": "set", "value": "empty" },
+        { "header": "Sec-Fetch-Storage-Access", "operation": "remove" }
+      ]
+    },
+    "condition": {
+      "requestDomains": ["api-v2.soundcloud.com", "graph.soundcloud.com"],
+      "resourceTypes": ["xmlhttprequest", "other"]
+    }
+  }
+]

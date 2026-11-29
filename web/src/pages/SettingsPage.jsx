@@ -22,6 +22,7 @@ import {
   Eraser,
 } from 'lucide-react';
 import { formatDate, api } from '@/api.js';
+import { detectBridge, resetBridgeDetection } from '@/lib/writes.js';
 import { useAuth } from '@/context/AuthContext.jsx';
 import { useTheme } from '@/context/ThemeContext.jsx';
 import { useToast } from '@/context/ToastContext.jsx';
@@ -79,6 +80,33 @@ function WriteAccessPanel() {
   const [status, setStatus] = useState(null);
   const [checking, setChecking] = useState(false);
   const [forgetting, setForgetting] = useState(false);
+  const [bridge, setBridge] = useState(null);
+  const [checkingBridge, setCheckingBridge] = useState(false);
+
+  /*
+   * Which road a write actually takes. Without this a fallback to the server is
+   * invisible: the action fails with the same bot-check message whether the
+   * extension is doing the work or not, so a reader with the extension
+   * installed could not tell it was never being used.
+   */
+  const checkBridge = async () => {
+    setCheckingBridge(true);
+    resetBridgeDetection();
+    try {
+      setBridge(await detectBridge());
+    } finally {
+      setCheckingBridge(false);
+    }
+  };
+
+  const bridgeText =
+    bridge === null
+      ? 'Check whether writes go through the browser extension or Fala\u2019s server.'
+      : bridge.available && bridge.approved
+        ? `Writes go through the extension (${bridge.transport === 'firefox' ? 'Firefox' : 'Chromium'}), from this browser.`
+        : bridge.available
+          ? 'The extension is installed but this site is not allowed in it yet. Open it and press Allow this site.'
+          : 'Writes go through Fala\u2019s server. Install the browser extension to send them from this browser instead.';
 
   const check = async () => {
     setChecking(true);
@@ -114,6 +142,17 @@ function WriteAccessPanel() {
       title="Write access"
       description="Likes, reposts, comments, follows and playlist changes go through SoundCloud's bot check. If those actions fail, verify once here."
     >
+      <Row title="Browser extension" description={bridgeText}>
+        <Button variant="outline" size="sm" onClick={checkBridge} disabled={checkingBridge}>
+          {checkingBridge ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <ShieldQuestion size={14} />
+          )}
+          Check
+        </Button>
+      </Row>
+
       <Row title="Verification" description={statusText}>
         <Button variant="outline" size="sm" onClick={check} disabled={checking}>
           {checking ? <Loader2 size={14} className="animate-spin" /> : <ShieldQuestion size={14} />}

@@ -22,11 +22,16 @@
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": ["storage", "activeTab"],
+  "permissions": ["storage", "activeTab", "declarativeNetRequest"],
   "host_permissions": [
     "https://api-v2.soundcloud.com/*",
     "https://graph.soundcloud.com/*"
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "soundcloud_origin", "enabled": true, "path": "rules.json" }
+    ]
+  },
   "externally_connectable": {
     "matches": [
       "http://localhost/*",
