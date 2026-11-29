@@ -4,6 +4,7 @@ import { Sidebar } from '@/components/layout/Sidebar.jsx';
 import { Topbar } from '@/components/layout/Topbar.jsx';
 import { Player } from '@/components/player/Player.jsx';
 import { QueuePanel } from '@/components/player/QueuePanel.jsx';
+import { WriteNotice } from '@/components/WriteNotice.jsx';
 import { usePlayer } from '@/context/PlayerContext.jsx';
 
 /* The tab follows the player: the app name when idle, the song title when not. */
@@ -48,6 +49,13 @@ export function AppShell() {
       </div>
 
       <QueuePanel />
+
+      {/*
+       * One-time, and only while signed in. It sits in the shell rather than on
+       * a page so it appears wherever the reader lands after signing in, and it
+       * renders nothing at all once dismissed.
+       */}
+      <WriteNotice />
     </div>
   );
 }

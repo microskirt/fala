@@ -14,6 +14,7 @@ export const KEYS = {
   volume: `${PREFIX}volume`,
   notificationsSeen: `${PREFIX}notifications_seen`,
   played: `${PREFIX}played`,
+  writeNoticeSeen: `${PREFIX}write_notice_seen`,
 };
 
 export function readKey(key) {
