@@ -60,7 +60,20 @@ const CLIENT_ID_FETCH_TIMEOUT = 4_000;
  * current id is kept, which is better than holding a page open.
  */
 const CLIENT_ID_TOTAL_BUDGET = 6_000;
+/*
+ * How long a refresh that found the same id is trusted before another 401 is
+ * allowed to scrape again.
+ *
+ * A 401 has two causes and they look identical: the client id rotated, or the
+ * caller's token expired. Repairing the first is worth a scrape; paying one on
+ * every read for the second is not, because an expired token 401s on every
+ * request until the page renews it. Sixty seconds keeps a genuine rotation
+ * fixable while stopping a token storm from turning each read into a six-second
+ * wait that finds nothing.
+ */
+const CLIENT_ID_RECHECK_MS = 60_000;
 let clientIdRefresh = null;
+let clientIdCheckedAt = 0;
 
 function refreshClientId() {
   if (clientIdRefresh) return clientIdRefresh;
@@ -96,6 +109,9 @@ function refreshClientId() {
     return clientId;
   })().finally(() => {
     clientIdRefresh = null;
+    // Recorded even when the id did not change, so a token-expiry storm cannot
+    // scrape once per read.
+    clientIdCheckedAt = Date.now();
   });
   return clientIdRefresh;
 }
@@ -157,9 +173,37 @@ async function rawGet(href, { refresh = true, token = null, attempt = 0 } = {}) 
       'UPSTREAM_UNREACHABLE'
     );
   }
-  if (!token && (res.status === 401 || res.status === 403) && refresh) {
-    const next = await refreshClientId();
-    if (next && next !== clientId) return rawGet(href, { refresh: false });
+  /*
+   * A stale client id is repaired whether or not a token is present.
+   *
+   * This used to run only without a token, on the assumption that a signed-in
+   * 401 must be an expired token. It often is not: api-v2 rejects a request for
+   * a rotated client id even when the token is perfectly good, and because
+   * every read carries that id, every track fails at once until some signed-out
+   * request happens to refresh it. That is the shape of "playback broke, then
+   * came back by itself a couple of minutes later".
+   *
+   * Retrying only when the id actually changed keeps an expired token honest:
+   * the refresh finds the same id, nothing is retried, and the 401 still
+   * reaches the page so its own renewal can run.
+   *
+   * The previous id is captured before the refresh because `refreshClientId`
+   * assigns the module-level `clientId` itself. Comparing the result to
+   * `clientId` afterwards compares the new value with itself, which is always
+   * equal, so the retry never ran — the id was repaired but the request that
+   * discovered it still failed.
+   */
+  if ((res.status === 401 || res.status === 403) && refresh) {
+    /*
+     * A check that just ran and found nothing new is not repeated for a minute.
+     * Without this, an expired token — which 401s on every request — would pay a
+     * six-second scrape each time and still find the same id.
+     */
+    if (Date.now() - clientIdCheckedAt >= CLIENT_ID_RECHECK_MS) {
+      const before = clientId;
+      const next = await refreshClientId();
+      if (next && next !== before) return rawGet(href, { refresh: false, token });
+    }
   }
   const text = await res.text();
   if (!res.ok) {
@@ -209,24 +253,38 @@ function rememberTokenKey(token, key) {
  */
 const inflightReads = new Map();
 
-export async function apiGet(href, { ttl = 60_000, token = null } = {}) {
+export async function apiGet(href, { ttl = 60_000, token = null, bypass = false } = {}) {
   const key = token
     ? tokenKey(token, href)
     : href.replace(/([?&])client_id=[^&]*/g, '$1');
-  const hit = cacheGet(key);
-  if (hit !== undefined) return hit;
-  const pending = inflightReads.get(key);
-  if (pending) return pending;
-  const request = rawGet(href, { token })
-    .then((data) => {
-      cacheSet(key, data, ttl);
-      if (token) rememberTokenKey(token, key);
-      rememberUsers(data);
-      return data;
-    })
-    .finally(() => inflightReads.delete(key));
-  inflightReads.set(key, request);
-  return request;
+  /*
+   * `bypass` exists for the one case where the cache is the problem.
+   *
+   * A stream URL is kept for ten minutes, and the player retries a failed load
+   * by asking for the stream again. Against a cached answer that retry returns
+   * the identical URL, so it cannot succeed: the same rejected URL is handed
+   * back, every track fails at once, and it looks like the player is broken
+   * until the cache happens to expire. A bypass read re-resolves instead.
+   *
+   * It also skips the in-flight join, because a retry that merges with the
+   * request it is retrying would wait for that same answer.
+   */
+  if (!bypass) {
+    const hit = cacheGet(key);
+    if (hit !== undefined) return hit;
+    const pending = inflightReads.get(key);
+    if (pending) return pending;
+  }
+  const request = rawGet(href, { token }).then((data) => {
+    cacheSet(key, data, ttl);
+    if (token) rememberTokenKey(token, key);
+    rememberUsers(data);
+    return data;
+  });
+  if (bypass) return request;
+  const tracked = request.finally(() => inflightReads.delete(key));
+  inflightReads.set(key, tracked);
+  return tracked;
 }
 
 const CAPTCHA_MESSAGE =
@@ -1564,8 +1622,16 @@ const WIDEVINE_LICENSE_URL = 'https://license.media-streaming.soundcloud.cloud/p
  */
 const STREAM_RESOLVE_TTL = 10 * 60_000;
 
-export async function streamUrl(id, quality = 'hq', { token = null } = {}) {
-  const data = await apiGet(`/tracks/${id}`, { ttl: STREAM_RESOLVE_TTL, token });
+export async function streamUrl(id, quality = 'hq', { token = null, fresh = false } = {}) {
+  /*
+   * `fresh` re-resolves instead of answering from cache.
+   *
+   * The player retries a failed load by asking for the stream again. Without
+   * this the retry gets the identical cached URL back, so it is guaranteed to
+   * fail the same way, and the listener is told the track will not play when
+   * the real problem was one stale answer shared by every track.
+   */
+  const data = await apiGet(`/tracks/${id}`, { ttl: STREAM_RESOLVE_TTL, token, bypass: fresh });
   if (!data.streamable) throw new ScError(404, 'This track is not streamable');
   const policy = String(data.policy || '');
   if (policy === 'BLOCK' || policy === 'SNIP') {
@@ -1614,11 +1680,25 @@ export async function streamUrl(id, quality = 'hq', { token = null } = {}) {
   for (const q of wanted) for (const t of pool) if (t.quality === q) add(t);
   for (const t of pool) add(t);
 
+  /*
+   * The first refusal that was about the caller rather than the track.
+   *
+   * Encrypted uploads list variants that resolve to nothing, so a 404 on one
+   * candidate is expected and the next is tried. An auth failure or a rate
+   * limit is not: it applies to every candidate, and reporting it as "No audio
+   * available for this track" sent the listener looking for a different song
+   * when the real answer was to wait a moment.
+   */
+  let refusal = null;
+
   for (const chosen of ordered.slice(0, 6)) {
     let resolved = null;
     try {
-      resolved = await apiGet(chosen.url, { ttl: STREAM_RESOLVE_TTL, token });
-    } catch {
+      resolved = await apiGet(chosen.url, { ttl: STREAM_RESOLVE_TTL, token, bypass: fresh });
+    } catch (err) {
+      // These two cannot be fixed by trying a different transcoding.
+      if (err?.status === 401 || err?.status === 429) throw err;
+      if (err?.status !== 404 && !refusal) refusal = err;
       continue;
     }
     if (!resolved?.url) continue;
@@ -1637,6 +1717,9 @@ export async function streamUrl(id, quality = 'hq', { token = null } = {}) {
     }
     return out;
   }
+  // A refusal that was about the caller outranks "no audio": it is the honest
+  // answer, and it tells the page to wait rather than to try another song.
+  if (refusal) throw refusal;
   throw new ScError(404, 'No audio available for this track');
 }
 

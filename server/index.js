@@ -502,9 +502,15 @@ route('GET', '/api/tracks/:id', async (ctx) => {
 
 route('GET', '/api/tracks/:id/stream', async (ctx) => {
   const quality = ctx.query.get('quality') || 'hq';
+  /*
+   * `fresh=1` is the player's retry. A cached stream URL that the CDN now
+   * refuses would otherwise be handed straight back, so the retry could not
+   * possibly succeed and every track would appear broken at once.
+   */
+  const fresh = ['1', 'true'].includes(String(ctx.query.get('fresh') || ''));
   // The token decides which transcodings exist. Without it SoundCloud never
   // offers the Go+ 256 kbps preset, so pass it through.
-  return sc.streamUrl(ctx.params.id, quality, { token: ctx.token || null });
+  return sc.streamUrl(ctx.params.id, quality, { token: ctx.token || null, fresh });
 });
 
 route('GET', '/api/tracks/:id/waveform', async (ctx) => {

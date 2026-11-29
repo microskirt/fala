@@ -89,6 +89,16 @@ export function PlayerProvider({ children }) {
    */
   const [reloadKey, setReloadKey] = useState(0);
   const retriedRef = useRef(new Set());
+  /*
+   * Set when the next load is a retry, so it asks the server to re-resolve
+   * instead of reading its cached answer.
+   *
+   * A retry that receives the identical URL cannot succeed. That is not
+   * hypothetical: one stale stream answer is shared by every track, so the
+   * retry failed too, and the player told the listener the song would not play
+   * while the real fault was a single cached URL.
+   */
+  const freshRef = useRef(false);
   const failRef = useRef(() => {});
   /*
    * Clicking a waveform on a song that is not loaded yet asks for a position
@@ -238,8 +248,15 @@ export function PlayerProvider({ children }) {
 
     (async () => {
       try {
+        /*
+         * The retry flag is read and cleared here, once, so it applies to this
+         * load only. Leaving it set would make every later song skip the cache
+         * for no reason.
+         */
+        const fresh = freshRef.current;
+        freshRef.current = false;
         const info = await api.get(
-          `/api/tracks/${current.id}/stream?quality=${encodeURIComponent(quality)}`
+          `/api/tracks/${current.id}/stream?quality=${encodeURIComponent(quality)}${fresh ? '&fresh=1' : ''}`
         );
         if (cancelled || loadId !== loadIdRef.current) return;
 
@@ -419,6 +436,8 @@ export function PlayerProvider({ children }) {
       if (!key) return;
       if (!retriedRef.current.has(key)) {
         retriedRef.current.add(key);
+        // Ask for a re-resolve, not the cached URL the failed load just used.
+        freshRef.current = true;
         setReloadKey((n) => n + 1);
         return;
       }
@@ -459,6 +478,14 @@ export function PlayerProvider({ children }) {
     const onPlaying = () => {
       setBuffering(false);
       setPlaying(true);
+      /*
+       * The load worked, so forget that this song ever needed its one retry.
+       * The set used to only ever grow: a song that failed once during a
+       * temporary outage stayed marked for the whole session, so a later and
+       * unrelated failure went straight to the toast without a retry. Clearing
+       * on a real `playing` event is the honest signal that it is healthy.
+       */
+      if (currentIdRef.current) retriedRef.current.delete(currentIdRef.current);
     };
     const onCanPlay = () => setBuffering(false);
     const onEnded = () => handleEnded();
