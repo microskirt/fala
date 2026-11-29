@@ -796,7 +796,18 @@ function CommentItem({ comment, trackId, onDelete, onReplied, isReply = false })
               <span aria-hidden="true">·</span>
             </>
           ) : null}
-          <span>{timeAgo(comment.created_at)}</span>
+          {/*
+           * The relative time reads well but cannot be turned back into a
+           * date, so it carries the full one on hover, the same way the
+           * upload date on the song card does.
+           */}
+          <time
+            dateTime={comment.created_at || undefined}
+            title={formatDate(comment.created_at) || undefined}
+            className="cursor-default"
+          >
+            {timeAgo(comment.created_at)}
+          </time>
         </div>
         <p className="mt-1 text-sm leading-relaxed break-words">{comment.body}</p>
 

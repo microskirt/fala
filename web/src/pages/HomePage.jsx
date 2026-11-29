@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Play, RefreshCw, Radio } from 'lucide-react';
-import { api, timeAgo, trackArtistName } from '@/api.js';
+import { api, timeAgo, formatDate, trackArtistName } from '@/api.js';
 import { useAuth } from '@/context/AuthContext.jsx';
 import { usePlayer } from '@/context/PlayerContext.jsx';
 import { TrackCard, PlaylistCard, ArtistCard, SectionScroller } from '@/components/Cards.jsx';
@@ -51,7 +51,13 @@ function FeedItem({ item }) {
           </Link>{' '}
           {VERB[item.type] || 'shared something'}
           <span className="mx-1.5 opacity-40">·</span>
-          <span>{timeAgo(item.created_at)}</span>
+          <time
+            dateTime={item.created_at || undefined}
+            title={formatDate(item.created_at) || undefined}
+            className="cursor-default"
+          >
+            {timeAgo(item.created_at)}
+          </time>
         </div>
 
         {isPlaylist && playlist ? (

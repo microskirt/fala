@@ -15,6 +15,7 @@ import {
   formatLongDuration,
   formatDuration,
   timeAgo,
+  formatDate,
   trackArtistName,
 } from '@/api.js';
 import { usePlayer } from '@/context/PlayerContext.jsx';
@@ -343,7 +344,13 @@ export function PlaylistPage() {
             {playlist.display_date ? (
               <>
                 <span className="opacity-40">·</span>
-                <span>{timeAgo(playlist.display_date)}</span>
+                <time
+                  dateTime={playlist.display_date || undefined}
+                  title={formatDate(playlist.display_date) || undefined}
+                  className="cursor-default"
+                >
+                  {timeAgo(playlist.display_date)}
+                </time>
               </>
             ) : null}
           </div>
