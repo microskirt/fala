@@ -191,6 +191,20 @@ route('GET', '/api/session', async (ctx) => {
   }
 });
 
+/* ------------------------------ sign-in (PKCE) ---------------------------- */
+
+/*
+ * Spends the authorization code from SoundCloud's own sign-in page. The browser
+ * holds the PKCE verifier and sends it here with the code; without it the code
+ * is useless, so this endpoint cannot be used to redeem someone else's.
+ */
+route('POST', '/api/auth/exchange', async (ctx) => {
+  const code = String(ctx.body.code || '').trim();
+  const redirectUri = String(ctx.body.redirectUri || '').trim();
+  const codeVerifier = String(ctx.body.codeVerifier || '').trim();
+  return sc.exchangeSignInCode({ code, redirectUri, codeVerifier });
+});
+
 /* -------------------------------- captcha --------------------------------- */
 
 /*

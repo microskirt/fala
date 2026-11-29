@@ -288,6 +288,77 @@ export async function captchaChallenge(token) {
   return { blocked: false, url: null };
 }
 
+/* ------------------------------ sign-in (PKCE) ----------------------------- */
+
+/*
+ * SoundCloud's own sign-in hands back an authorization code, which is spent at
+ * this endpoint for an access token. The exchange is done here rather than in
+ * the browser for two reasons: the response is then not subject to CORS, and
+ * the token never has to travel through a redirect.
+ *
+ * The code is worthless without the PKCE verifier, which never leaves the
+ * browser that started the sign-in, so holding the code alone grants nothing.
+ * A failure says only what SoundCloud said, since guessing at the cause would
+ * be wrong more often than right.
+ */
+const AUTH_TOKEN_URL = 'https://secure.soundcloud.com/oauth/token';
+const AUTH_CLIENT_ID = process.env.SC_AUTH_CLIENT_ID || 'cmBYJoehwPPHLkKD9pjZXL0lIPgeYNb2';
+
+export async function exchangeSignInCode({ code, redirectUri, codeVerifier }) {
+  if (!code) throw new ScError(400, 'SoundCloud did not send a sign-in code');
+  if (!codeVerifier) throw new ScError(400, 'The sign-in started in another tab or was cleared');
+  if (!redirectUri) throw new ScError(400, 'Missing redirect uri');
+
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: redirectUri,
+    code_verifier: codeVerifier,
+    client_id: AUTH_CLIENT_ID,
+  });
+
+  let res;
+  try {
+    res = await fetch(AUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        'User-Agent': UA,
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      },
+      body,
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT),
+    });
+  } catch {
+    throw new ScError(503, 'SoundCloud could not be reached. Try again in a moment.');
+  }
+
+  const text = await res.text();
+  let parsed = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {}
+
+  if (!res.ok || !parsed?.access_token) {
+    /*
+     * SoundCloud answers a bad or expired code with a bare `invalid_request`,
+     * which tells a listener nothing. The code is short lived, so the useful
+     * advice is to start again rather than to retry the same thing.
+     */
+    const reason = parsed?.error_description || parsed?.error || '';
+    const message = /invalid_grant|invalid_request|invalid_code/i.test(reason)
+      ? 'That sign-in code was not accepted. Start the sign-in again.'
+      : reason || 'SoundCloud did not accept the sign-in';
+    throw new ScError(401, message, null, 'SIGNIN_REJECTED');
+  }
+
+  return {
+    token: parsed.access_token,
+    refreshToken: parsed.refresh_token || null,
+    expiresIn: parsed.expires_in || null,
+    scope: parsed.scope || null,
+  };
+}
+
 export async function apiWrite(method, href, { token, body } = {}) {
   if (!token) throw new ScError(401, 'Connect your SoundCloud account first');
   const url = withClientId(href);

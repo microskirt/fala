@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
 import { api, getToken, setToken } from '../api.js';
+import { exchangeCode } from '../lib/scAuth.js';
 import { useTheme } from './ThemeContext.jsx';
 
 /*
@@ -64,6 +65,30 @@ export function AuthProvider({ children }) {
     setAccount(null);
   }, []);
 
+  /*
+   * Finishes SoundCloud's own sign-in. The code arrives on the callback page and
+   * is spent for a token, which then behaves exactly like a pasted one: the same
+   * header, the same proxy, the same account. Only the way it was obtained
+   * differs.
+   */
+  const finishSignIn = useCallback(async ({ code, redirectUri, codeVerifier }) => {
+    const out = await exchangeCode(code, redirectUri, codeVerifier);
+    setToken(out.token);
+    try {
+      const res = await api.get('/api/session');
+      if (!res?.account) {
+        setToken('');
+        throw new Error('SoundCloud accepted the sign-in but returned no account.');
+      }
+      setAccount(res.account);
+      return res.account;
+    } catch (err) {
+      setToken('');
+      setAccount(null);
+      throw err;
+    }
+  }, []);
+
   const applyTheme = useCallback(
     (next) => {
       setTheme(next);
@@ -78,12 +103,13 @@ export function AuthProvider({ children }) {
       loading,
       isAuthed: !!account,
       connect,
+      finishSignIn,
       disconnect,
       logout: disconnect,
       refresh,
       setTheme: applyTheme,
     }),
-    [account, loading, connect, disconnect, refresh, applyTheme]
+    [account, loading, connect, finishSignIn, disconnect, refresh, applyTheme]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

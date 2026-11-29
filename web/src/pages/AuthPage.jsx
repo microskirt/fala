@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext.jsx';
 import { useToast } from '@/context/ToastContext.jsx';
+import { beginSignIn } from '@/lib/scAuth.js';
 import { BrandMark } from '@/components/Brand.jsx';
 import { Button } from '@/components/ui/button.jsx';
 import { Input } from '@/components/ui/input.jsx';
@@ -29,10 +30,26 @@ export function AuthPage() {
   const [reveal, setReveal] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
     if (isAuthed) navigate({ to: '/', replace: true });
   }, [isAuthed, navigate]);
+
+  /*
+   * Leaves for SoundCloud's own sign-in page. The password and any two-factor
+   * code are typed there, so nothing secret ever passes through this app.
+   */
+  const startSignIn = async () => {
+    setError('');
+    setSigningIn(true);
+    try {
+      window.location.assign(await beginSignIn());
+    } catch (err) {
+      setSigningIn(false);
+      setError(err.message || 'Could not open SoundCloud sign-in');
+    }
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -103,8 +120,8 @@ export function AuthPage() {
           <div className="mb-6">
             <h1 className="text-2xl font-semibold tracking-tight">Connect SoundCloud</h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
-              Paste your SoundCloud <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">oauth_token</code>.
-              Fala uses it to talk to SoundCloud as you.
+              Sign in with your SoundCloud account. Your password is typed on SoundCloud's own
+              page and never reaches Fala.
             </p>
           </div>
 
@@ -115,42 +132,70 @@ export function AuthPage() {
             </div>
           ) : null}
 
-          <div className="mb-5 flex items-start gap-2 rounded-lg border bg-muted/50 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
-            <ShieldCheck size={16} className="mt-0.5 shrink-0 text-success" />
-            <span>
-              The token stays in this browser and is sent only to your own Fala server, which
-              forwards it to SoundCloud. It is never saved to disk or committed.
-            </span>
-          </div>
-
-          <ol className="mb-5 flex flex-col gap-3">
-            {[
+          <Button
+            type="button"
+            size="lg"
+            className="w-full"
+            disabled={signingIn}
+            onClick={startSignIn}
+          >
+            {signingIn ? (
               <>
-                Open{' '}
-                <a href="https://soundcloud.com" target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">
-                  soundcloud.com <ExternalLink size={14} className="inline" />
-                </a>{' '}
-                and sign in as usual.
-              </>,
+                <Loader2 size={16} className="animate-spin" /> Opening SoundCloud...
+              </>
+            ) : (
               <>
-                Open developer tools, go to{' '}
-                <strong className="text-foreground">
-                  Application {'>'} Cookies {'>'} soundcloud.com
-                </strong>{' '}
-                and copy the value of <code className="rounded-sm bg-muted px-1 font-mono text-xs">oauth_token</code>.
-              </>,
-              <>Paste it below.</>,
-            ].map((text, i) => (
-              <li key={i} className="flex gap-3 text-sm leading-relaxed text-muted-foreground">
-                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/15 text-xs font-bold text-primary">
-                  {i + 1}
-                </span>
-                <span>{text}</span>
-              </li>
-            ))}
-          </ol>
+                Sign in with SoundCloud <ArrowRight size={16} />
+              </>
+            )}
+          </Button>
 
-          <form className="flex flex-col gap-4" onSubmit={submit}>
+          <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
+            Opens SoundCloud's own sign-in page. Your password and any two-factor code are
+            entered there, never here.
+          </p>
+
+          <details className="mt-6 rounded-lg border bg-muted/30 px-3.5 py-3">
+            <summary className="cursor-pointer list-none text-xs font-medium text-muted-foreground">
+              Sign-in not working? Use a token instead
+            </summary>
+
+            <div className="mt-3 flex items-start gap-2 rounded-lg border bg-muted/50 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+              <ShieldCheck size={16} className="mt-0.5 shrink-0 text-success" />
+              <span>
+                The token stays in this browser and is sent only to your own Fala server, which
+                forwards it to SoundCloud. It is never saved to disk or committed.
+              </span>
+            </div>
+
+            <ol className="mt-3 flex flex-col gap-3">
+              {[
+                <>
+                  Open{' '}
+                  <a href="https://soundcloud.com" target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">
+                    soundcloud.com <ExternalLink size={14} className="inline" />
+                  </a>{' '}
+                  and sign in as usual.
+                </>,
+                <>
+                  Open developer tools, go to{' '}
+                  <strong className="text-foreground">
+                    Application {'>'} Cookies {'>'} soundcloud.com
+                  </strong>{' '}
+                  and copy the value of <code className="rounded-sm bg-muted px-1 font-mono text-xs">oauth_token</code>.
+                </>,
+                <>Paste it below.</>,
+              ].map((text, i) => (
+                <li key={i} className="flex gap-3 text-sm leading-relaxed text-muted-foreground">
+                  <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/15 text-xs font-bold text-primary">
+                    {i + 1}
+                  </span>
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ol>
+
+            <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
             <div className="flex flex-col gap-2">
               <Label htmlFor="token">SoundCloud oauth_token</Label>
               <div className="relative">
@@ -190,7 +235,8 @@ export function AuthPage() {
                 </>
               )}
             </Button>
-          </form>
+            </form>
+          </details>
 
           <p className="mt-5 flex items-start gap-2 text-xs leading-relaxed text-muted-foreground/80">
             <ShieldCheck size={14} className="mt-0.5 shrink-0" />
