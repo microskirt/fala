@@ -183,6 +183,21 @@ export function peekBridge() {
   return bridgeStatus;
 }
 
+/*
+ * Hands a solved datadome verdict to the extension.
+ *
+ * The server keeps its own copy for the server path, but a write the extension
+ * performs is challenged on the extension's own request, and the server's copy
+ * cannot help there. Without this the reader solves a check, the next write is
+ * challenged again, and the modal reopens for a check they just solved.
+ *
+ * An empty value clears it, which is what "forget" does.
+ */
+export async function rememberVerdict(cookie) {
+  if (!canReachExtension()) return { ok: false, code: 'no-extension-api' };
+  return sendToExtension({ type: 'fala:cookie', cookie: cookie || '' });
+}
+
 function isLocalPage() {
   return typeof location !== 'undefined' && LOCAL_ORIGIN.test(location.origin);
 }
@@ -232,12 +247,17 @@ async function viaBridge({ method, path, body, host }, fallback) {
     case 'token':
       throw new BridgeError(res.error || 'SoundCloud rejected the token.', 'token', { status: 401 });
     case 'captcha':
-      // The bridge is a real browser, so this is rare. Let the existing modal
-      // handle it against the server, which is the path that knows the cookie.
-      throw new BridgeError(res.error || 'SoundCloud asked for a captcha check.', 'captcha', {
-        status: 403,
-        data: { url: res.captchaUrl || null },
-      });
+      /*
+       * Fall back to the server rather than throwing.
+       *
+       * A solved challenge stores its cookie on the server, not in this
+       * browser, so retrying the bridge would be challenged again and the
+       * reader would be told to solve a captcha they just solved. The server is
+       * the one path that can act on that cookie, so the write goes there. If it
+       * is blocked too, the existing modal solves it against the server and the
+       * retry lands on a server that now holds the verdict.
+       */
+      return fallback();
     case 'origin':
     case 'route':
     case 'unreachable':
@@ -323,15 +343,73 @@ function readPlaylist(playlistId) {
 }
 
 /*
- * Only the track list goes out, never title, description or sharing.
+ * A playlist PUT carries the whole record, not just the track list.
  *
- * This is the shape SoundCloud's own player sends for a track change. A
- * full-record PUT would be worse than useless here: sending back fields the
- * reader never touched is how an add quietly rewrites something else.
+ * This started out sending only `{ tracks: [...] }` on the theory that a track
+ * change should touch nothing else. SoundCloud answers that with 400: its own
+ * client always includes the title. So the body below is the one the server has
+ * been sending successfully, and the minimal body is only the fallback for when
+ * the full one is refused.
+ *
+ * Including the untouched fields is safe now that the record carries `sharing`
+ * and derives `is_private`: the values echoed back are the playlist's own, not
+ * defaults, so an add cannot publish something private.
  */
 async function writePlaylistTracks(playlistId, current, ids, fallback) {
-  const body = { playlist: { tracks: ids.map((id) => ({ id })) } };
-  await viaBridge({ method: 'PUT', path: `/playlists/${playlistId}`, body }, fallback);
+  const full = {
+    playlist: {
+      title: current?.title,
+      description: current?.description || '',
+      sharing: current?.sharing || 'public',
+      tracks: ids.map((id) => ({ id })),
+    },
+  };
+
+  const put = (body) =>
+    viaBridge({ method: 'PUT', path: `/playlists/${playlistId}`, body }, fallback);
+
+  /*
+   * Two bodies, tried in order.
+   *
+   * The full record is what SoundCloud's own client sends and what the server
+   * has always sent. The bare id list is the shape the player uses for a
+   * reorder, and is only a fallback. Note the two disagree on track shape: the
+   * full body wants `{ id }` objects, the minimal one wants bare numbers, and
+   * sending the wrong one is itself a 400.
+   *
+   * If both are refused the refusal is raised. Returning the unchanged playlist
+   * would read as success to the caller, which then marks a track as added that
+   * is not there.
+   */
+  let saved = null;
+  let refusal = null;
+  try {
+    saved = await put(full);
+  } catch (err) {
+    if (err?.code === 'token' || err?.code === 'captcha') throw err;
+    /*
+     * Only a refusal SoundCloud gave the bridge is worth retrying with the
+     * other body shape. Anything else came from the server fallback, which has
+     * already had its one attempt, so it is raised rather than replayed.
+     */
+    if (err?.code !== 'upstream') throw err;
+    refusal = err;
+  }
+
+  if (!saved?.id) {
+    try {
+      saved = await put({ playlist: { tracks: ids } });
+      refusal = null;
+    } catch (err) {
+      if (err?.code === 'token' || err?.code === 'captcha') throw err;
+      if (err?.code !== 'upstream') throw err;
+      refusal = refusal || err;
+    }
+  }
+
+  // A body can be accepted without echoing the record, so only a refusal with
+  // no success signal at all is fatal.
+  if (refusal && !saved?.id) throw refusal;
 
   /*
    * The PUT answer is a receipt: it comes back without its tracks and often

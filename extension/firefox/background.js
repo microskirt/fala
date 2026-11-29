@@ -23,7 +23,7 @@
 const API = 'https://api-v2.soundcloud.com';
 const GRAPH = 'https://graph.soundcloud.com/graphql';
 const DEFAULT_CLIENT_ID = 'zQBXL76oebJv6L1OhUMMtNEmdG6Th0wF';
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 
 // Local development is allowed without a click, because that is where Fala is
 // first run. Any other site has to be approved in the popup.
@@ -71,20 +71,67 @@ function senderOrigin(sender) {
 }
 
 /*
- * The reader's own datadome cookie, read from the jar and set explicitly.
+ * The reader's own datadome verdict, once they have solved a challenge in Fala.
+ *
+ * The challenge is solved inside Fala's modal, and that solution used to be
+ * stored on the server only. This build then had nothing to send, so DataDome
+ * challenged it again, the page opened the modal again, and the reader was
+ * asked to solve a check they had just solved. Holding the verdict here is what
+ * lets a bridge write inherit it.
+ *
+ * The value is never read back out except to build one request's Cookie header,
+ * and clearing it is the same call with no value.
+ */
+async function storedVerdict() {
+  const { ddCookie } = await api.storage.local.get('ddCookie');
+  return typeof ddCookie === 'string' ? ddCookie : '';
+}
+
+async function rememberVerdict(raw) {
+  const value = String(raw || '')
+    .replace(/^datadome=/i, '')
+    .split(';')[0]
+    .trim();
+  if (!value) {
+    await api.storage.local.remove('ddCookie');
+    return { ok: true, cleared: true };
+  }
+  await api.storage.local.set({ ddCookie: value });
+  return { ok: true };
+}
+
+/*
+ * The Cookie header for one write: whatever the jar holds, with the fresher
+ * verdict substituted for `datadome` when Fala has one.
  *
  * A content script's fetch is cross-site from Fala's origin, so the browser
  * withholds a SameSite=Lax cookie. Setting the header at the network layer
- * sidesteps SameSite entirely. It is read per write and never stored.
+ * sidesteps SameSite entirely.
+ *
+ * The substitution replaces rather than appends. Two values for one cookie name
+ * in a single header leave DataDome to guess which is meant, and guessing wrong
+ * is a challenge.
  */
 async function cookieHeaderFor(url) {
+  let jar = [];
   try {
-    const list = await api.cookies.getAll({ url: url.origin + '/' });
-    if (!list.length) return '';
-    return list.map((c) => `${c.name}=${c.value}`).join('; ');
+    jar = await api.cookies.getAll({ url: url.origin + '/' });
   } catch {
-    return '';
+    jar = [];
   }
+
+  const verdict = await storedVerdict();
+  const others = jar
+    .filter((c) => c.name !== 'datadome')
+    .map((c) => `${c.name}=${c.value}`);
+
+  if (verdict) others.push(`datadome=${verdict}`);
+  else {
+    const fromJar = jar.find((c) => c.name === 'datadome');
+    if (fromJar) others.push(`datadome=${fromJar.value}`);
+  }
+
+  return others.join('; ');
 }
 
 /*
@@ -317,6 +364,14 @@ api.runtime.onMessage.addListener((msg, sender) => {
         origin,
         approved: await originAllowed(origin),
       };
+    }
+
+    if (msg.type === 'fala:cookie') {
+      const origin = senderOrigin(sender);
+      if (!(await originAllowed(origin))) {
+        return { ok: false, code: 'origin', error: 'This site is not allowed to use the Fala bridge.' };
+      }
+      return rememberVerdict(msg.cookie);
     }
 
     if (msg.type === 'fala:prepare') return prepare(msg, sender);

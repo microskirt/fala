@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import { api } from '../api.js';
+import { rememberVerdict } from '../lib/writes.js';
 import { useToast } from './ToastContext.jsx';
 import { CaptchaModal } from '../components/CaptchaModal.jsx';
 
@@ -59,6 +60,17 @@ export function CaptchaProvider({ children }) {
         cookie,
         ua: typeof navigator !== 'undefined' ? navigator.userAgent : '',
       });
+
+      /*
+       * The extension gets its own copy.
+       *
+       * A bridge write is performed by the extension, on its own request, and
+       * the server's copy cannot help there. Without this the reader solves a
+       * check, the next write is challenged again, and the modal reopens for a
+       * check they just solved. Not reaching the extension is not fatal: the
+       * server path still works, so a solve is never thrown away over it.
+       */
+      await rememberVerdict(cookie).catch(() => null);
     },
     []
   );
@@ -157,6 +169,9 @@ export function CaptchaProvider({ children }) {
   const forget = useCallback(async () => {
     try {
       await api.del('/api/captcha');
+      // The extension holds its own copy, so forgetting only the server one
+      // would leave a stale verdict still being sent on every write.
+      await rememberVerdict('').catch(() => null);
       toast.info('Saved verification forgotten');
       return true;
     } catch {

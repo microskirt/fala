@@ -84,13 +84,39 @@ earned when the person solved a check on soundcloud.com, so sending it means a
 write inherits a session SoundCloud already accepted instead of arriving as a
 stranger.
 
+### Where the verdict comes from
+
+A verdict can be earned in two places, and the extension has to be able to use
+both.
+
+- **A check solved on soundcloud.com.** The browser already holds the cookie, so
+  `credentials: 'include'` on the Chromium side (or a read of the jar on the
+  Firefox side) carries it with no extra work.
+- **A check solved inside Fala's modal.** That solution is posted to Fala's
+  server, which keeps it for its own writes — but a bridge write is performed by
+  the extension, and the server's copy cannot help there.
+
+The second case was a real bug. The extension sent nothing, DataDome challenged
+it, the modal reopened, and the reader was asked to solve a check they had just
+solved — forever. So the page now hands the solved value to the extension
+(`fala:cookie`), which keeps it in `storage.local` and pins it onto each write.
+"Forget" clears both copies, so a stale verdict cannot outlive a reset.
+
+Chromium pins it with a per-write session rule that `set`s the `Cookie` header,
+rather than writing the cookie jar. A host-only copy of a cookie that already
+exists domain-wide would leave one request carrying two values for the same
+name, and DataDome left guessing. `set` is exact, and the rule is removed as
+soon as the write settles.
+
 ### Chromium
 
-The CRX uses a static ruleset (`rules.json`), and the service worker's own fetch
-carries `credentials: 'include'`, so the browser attaches the cookie. Verified
-against a stand-in for api-v2 with a planted cookie: `Origin:
+The CRX uses a static ruleset (`rules.json`) for the `Origin`, `Referer` and
+`Sec-Fetch-*` rewrites, and the service worker's own fetch carries
+`credentials: 'include'`, so the browser attaches whatever cookie it holds. When
+Fala holds a fresher verdict, a session rule overrides the `Cookie` header for
+that one write. Verified against a stand-in for api-v2: `Origin:
 https://soundcloud.com`, `Referer: https://soundcloud.com/`, `Sec-Fetch-Site:
-same-site`, the cookie attached, and no extension origin on the wire.
+same-site`, exactly one `datadome` value on the wire, and no extension origin.
 
 ### Firefox, and why it is shaped differently
 
@@ -114,8 +140,10 @@ rules rewrite the reply's `Access-Control-Allow-Origin` to `*`, which is valid
 because the write uses `credentials: 'omit'`.
 - **An explicit `Cookie` header.** A content-script fetch from Fala's origin is
 cross-site, so the browser withholds a `SameSite=Lax` cookie. The background
-reads the cookie with the `cookies` permission and sets the header at the
-network layer, which sidesteps SameSite.
+reads the jar with the `cookies` permission, substitutes the verdict Fala holds
+for `datadome` when there is one, and sets the whole header at the network
+layer. Substituting rather than appending matters: two values for one cookie
+name is itself a reason to be challenged.
 
 Verified by installing the shipped XPI and driving it against the live
 api-v2.soundcloud.com with a bogus token: the reply was `401` with `code:

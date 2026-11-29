@@ -97,7 +97,7 @@
 
     const msg = event.data;
     if (!msg || typeof msg !== 'object' || msg.target !== MARK) return;
-    if (msg.type !== 'fala:ping' && msg.type !== 'fala:write') return;
+    if (msg.type !== 'fala:ping' && msg.type !== 'fala:write' && msg.type !== 'fala:cookie') return;
 
     const reply = (value) =>
       window.postMessage({ target: MARK, id: msg.id, reply: value }, event.origin || '*');
