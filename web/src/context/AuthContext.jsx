@@ -96,28 +96,6 @@ export function AuthProvider({ children }) {
     refresh();
   }, [refresh]);
 
-  const connect = useCallback(
-    async (token) => {
-      const clean = String(token || '').trim();
-      if (!clean) throw new Error('Paste your SoundCloud oauth_token');
-      setToken(clean);
-      try {
-        const res = await api.get('/api/session');
-        if (!res?.account) {
-          setToken('');
-          throw new Error('SoundCloud did not accept that token. Make sure you copied oauth_token.');
-        }
-        setAccount(res.account);
-        return res.account;
-      } catch (err) {
-        setToken('');
-        setAccount(null);
-        throw err;
-      }
-    },
-    []
-  );
-
   const disconnect = useCallback(async () => {
     setToken('');
     setRefreshToken('');
@@ -166,7 +144,6 @@ export function AuthProvider({ children }) {
       user: account,
       loading,
       isAuthed: !!account,
-      connect,
       signIn,
       disconnect,
       logout: disconnect,
@@ -174,7 +151,7 @@ export function AuthProvider({ children }) {
       renew,
       setTheme: applyTheme,
     }),
-    [account, loading, connect, signIn, disconnect, refresh, renew, applyTheme]
+    [account, loading, signIn, disconnect, refresh, renew, applyTheme]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
