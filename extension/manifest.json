@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Fala Write Bridge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lets the Fala web app like, repost, follow and comment on SoundCloud, which the browser cannot do directly because api-v2 only allows soundcloud.com origins.",
   "minimum_chrome_version": "102",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwTyTvg6k6aiyT3nMh+LvGXQ8mHkvo+4QeUIK3xM87/Amcx2YduE0uyFN1XHCkg0kzVOxyiFtOh8SLImrbQpWcWZLpYqYo2YULqefg4X0VZ51tN/+v+SW91gKElYyHB1CawiwCk3+Nv0OShDstoEMAZ1DKNoi5NcKlB8MfihDlY1ml4tpKF30dnutai5DX6Gd8m//Hkk3GOQZvOFdh0mb8DGSlzHmobFlfwTfqOwv2QjHN3e+zsxI93dRQZXhaCVx6zHspakkkUjXjeAZHg15BtrhQYgCWkQng7WboY+UPOJM17AQ28gvEjUfuh0NqQ0WhqLbULPhEtzb5uYic2spOQIDAQAB",

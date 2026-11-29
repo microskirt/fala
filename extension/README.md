@@ -88,3 +88,15 @@ The packer writes the zip with fixed timestamps so the same sources give the
 same bytes. It also verifies that the public half of the key matches
 `manifest.json`'s `key` before it finishes, so a stale key cannot silently ship
 an extension under the wrong id.
+
+## Releasing
+
+Raise `version` in `manifest.json` and `VERSION` in `background.js` together on
+every release that a reader is meant to install. Chrome treats a CRX with the
+same version as the installed one as already present, so a rebuild that keeps
+`1.0.0` cannot replace an earlier `1.0.0`. The popup reads its number from the
+manifest, so it needs no edit.
+
+The extension id is derived from the signing key, not the version, so it does
+not change between releases and `EXTENSION_ID` in `web/src/lib/writes.js` stays
+as it is.

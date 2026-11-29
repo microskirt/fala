@@ -18,7 +18,7 @@
 const API = 'https://api-v2.soundcloud.com';
 const GRAPH = 'https://graph.soundcloud.com/graphql';
 const DEFAULT_CLIENT_ID = 'zQBXL76oebJv6L1OhUMMtNEmdG6Th0wF';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 // Local development is allowed without a click, because that is where Fala is
 // first run. Any other site has to be approved in the popup, so a page the user
